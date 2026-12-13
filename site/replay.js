@@ -3,7 +3,7 @@
 // Inputs are percentage losses per unit exposure. Dollar limits are in millions.
 function replay(data, name, budget, band, fallback) {
   const model = data.models[name];
-  const outage = data.dates.indexOf('2026-03-10');
+  const outage = data.dates.length - 14;
   let held = 0;
   return data.dates.map((date, i) => {
     const gap = i - outage;

@@ -8,14 +8,16 @@ from zipfile import ZipFile
 
 import numpy as np
 import pandas as pd
+import pandas_market_calendars as mcal
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / '.cache'
-BASE = 'https://data.binance.vision/data/spot/monthly/klines'
-INDEX = 'https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?period1=915148800&period2=1546300800&interval=1d'
+BASE = 'https://data.binance.vision/data/spot'
+INDEX = 'https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC'
+DAY = pd.Timedelta(days=1)
 
 
 def get(url):
@@ -27,26 +29,51 @@ def get(url):
         return response
 
 
-def index_prices():
-    path = CACHE / 'index.csv'
-    if not path.exists():
-        data = get(INDEX).json()['chart']['result'][0]
-        dates = pd.to_datetime(data['timestamp'], unit='s', utc=True).tz_convert('America/New_York')
-        prices = pd.Series(data['indicators']['quote'][0]['close'], index=dates.tz_localize(None).normalize())
-        if len(prices) != 5031 or not (prices > 0).all() or not prices.index.is_unique:
-            raise ValueError('Unexpected index sample')
-        CACHE.mkdir(exist_ok=True)
-        prices.round(2).rename('close').to_csv(path)
-    return pd.read_csv(path, index_col=0, parse_dates=True)['close']
+def last_session(now):
+    schedule = mcal.get_calendar('NYSE').schedule(now.date() - 14 * DAY, now.date())
+    return schedule.index[schedule.market_close <= now - pd.Timedelta(minutes=30)][-1]
+
+
+def index_prices(now=None):
+    path = CACHE / 'equity.csv'
+    if now is None:
+        return pd.read_csv(path, index_col=0, parse_dates=True)['close']
+    cutoff = last_session(now)
+    end = int((cutoff + DAY).tz_localize('UTC').timestamp())
+    data = get(f'{INDEX}?period1=915148800&period2={end}&interval=1d').json()['chart']['result'][0]
+    dates = pd.to_datetime(data['timestamp'], unit='s', utc=True).tz_convert('America/New_York')
+    prices = pd.Series(data['indicators']['quote'][0]['close'], index=dates.tz_localize(None).normalize())
+    prices = prices[prices.index <= cutoff]
+    if (prices.empty or prices.index[-1] != cutoff or prices.index[0] != pd.Timestamp('1999-01-04')
+            or not prices.index.is_unique or not prices.index.is_monotonic_increasing
+            or not (prices > 0).all() or not np.isfinite(prices).all()
+            or prices.index.to_series().diff().max() > 7 * DAY):
+        raise ValueError(f'Invalid index history or missing close for {cutoff.date()}')
+    prices.round(2).rename('close').to_csv(path)
+    return index_prices()
 
 
 def archive(job):
-    symbol, interval, month = job
-    filename = f'{symbol}-{interval}-{month}.zip'
+    symbol, period = job
+    frequency = 'daily' if period.freqstr == 'D' else 'monthly'
+    filename = f'{symbol}-5m-{period}.zip'
     path = CACHE / filename
-    url = f'{BASE}/{symbol}/{interval}/{filename}'
+    url = f'{BASE}/{frequency}/klines/{symbol}/5m/{filename}'
     digest = path.with_suffix('.sha256')
-    expected = digest.read_text() if digest.exists() else get(url + '.CHECKSUM').text.split()[0]
+    try:
+        expected = digest.read_text() if digest.exists() else get(url + '.CHECKSUM').text.split()[0]
+    except requests.HTTPError as exc:
+        if exc.response.status_code != 404:
+            raise
+        if frequency == 'monthly':
+            return pd.concat([archive((symbol, day)) for day in period_days(period)])
+        # The daily archive sometimes lags the public bar feed.
+        start = int(period.start_time.tz_localize('UTC').timestamp() * 1000)
+        url = f'https://data-api.binance.vision/api/v3/klines?symbol={symbol}&interval=5m&startTime={start}&limit=288'
+        bars = pd.DataFrame(get(url).json())
+        if len(bars) != 288:
+            raise ValueError(f'Incomplete {symbol} bars on {period}')
+        return normalized(bars, period)
     raw = path.read_bytes() if path.exists() else get(url).content
     if sha256(raw).hexdigest() != expected:
         raise ValueError(f'Checksum mismatch: {filename}')
@@ -55,11 +82,23 @@ def archive(job):
     digest.write_text(expected)
     with ZipFile(BytesIO(raw)) as z:
         bars = pd.read_csv(z.open(z.namelist()[0]), header=None, usecols=[0, 1, 4])
+    return normalized(bars, period)
+
+
+def period_days(period):
+    return pd.period_range(period.start_time, period.end_time, freq='D')
+
+
+def normalized(bars, period):
     unit = 'us' if bars.iloc[0, 0] > 10**14 else 'ms'
     bars.index = pd.to_datetime(bars[0], unit=unit)
-    if bars.index.has_duplicates or not (bars[[1, 4]] > 0).all().all():
-        raise ValueError(f'Invalid bars: {filename}')
-    return bars[[1, 4]], expected
+    bars = bars[[1, 4]].astype(float)
+    if (bars.index.has_duplicates or not bars.index.is_monotonic_increasing
+            or bars.index[0] != period.start_time or bars.index[-1] != period.end_time.floor('5min')
+            or not bars.index.equals(bars.index.floor('5min'))
+            or not (bars > 0).all().all() or not np.isfinite(bars).all().all()):
+        raise ValueError(f'Invalid bars in {period}')
+    return bars
 
 
 def daily(bars, interval):
@@ -75,25 +114,27 @@ def daily(bars, interval):
     returns.iloc[0] = (end.iloc[0] / lag.iloc[0] - 1) * 100
     if not r.resample('D').size().eq(288).all() or (missing * interval > 180).any():
         raise ValueError('Incomplete UTC days')
-    return pd.DataFrame({'ret': returns, 'rv': r.pow(2).resample('D').sum(),
+    return pd.DataFrame({'close': end, 'ret': returns, 'rv': r.pow(2).resample('D').sum(),
                          'rq': 288 / 3 * r.pow(4).resample('D').sum(), 'missing': missing})
 
 
 def download():
-    print('S&P 500 closes:', len(index_prices()), flush=True)
-    months = pd.period_range('2022-01', '2026-08', freq='M')
-    for symbol, interval in [('BTCUSDT', 1), ('ETHUSDT', 5)]:
-        jobs = [(symbol, f'{interval}m', str(month)) for month in months]
-        parts, checks = [], []
+    CACHE.mkdir(exist_ok=True)
+    now = pd.Timestamp.now(tz='UTC')
+    prices = index_prices(now)
+    print('S&P 500:', len(prices), prices.index[-1].date(), prices.iloc[-1], flush=True)
+    last = now.tz_localize(None).normalize() - DAY
+    month = last.to_period('M')
+    periods = list(pd.period_range('2022-01', month - 1, freq='M'))
+    periods.extend(pd.period_range(month.start_time, last, freq='D'))
+    for symbol in ['BTCUSDT', 'ETHUSDT']:
         with ThreadPoolExecutor(max_workers=5) as pool:
-            for job, (frame, checksum) in zip(jobs, pool.map(archive, jobs)):
-                parts.append(frame)
-                checks.append(checksum)
-                if len(parts) % 10 == 0:
-                    print(symbol, len(parts), 'months verified', flush=True)
-        measures = daily(pd.concat(parts), interval)
+            bars = pd.concat(list(pool.map(archive, [(symbol, period) for period in periods])))
+        measures = daily(bars, 5)
+        if measures.index[-1] != last or measures.missing.iloc[-1] or (measures.rv <= 0).any():
+            raise ValueError(f'Incomplete {symbol} series through {last.date()}')
         measures.to_csv(CACHE / f'{symbol}.csv')
-        print(symbol, sum(map(len, parts)), len(measures), 'days, missing bars:', measures.missing.sum())
+        print(symbol, len(bars), last.date(), measures.close.iloc[-1], 'gaps:', measures.missing.sum(), flush=True)
 
 
 if __name__ == '__main__':

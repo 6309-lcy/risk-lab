@@ -7,7 +7,9 @@ const pvalue = p => p < .001 ? 'p < 0.001' : `p = ${p.toFixed(3)}`;
 const year = s => s.slice(0, 4);
 const month = s => new Date(s + 'T00:00:00Z').toLocaleDateString('en-US', {month:'short', year:'2-digit', timeZone:'UTC'});
 const charts = new Map();
-const state = {level:'95', period:'crisis', asset:'BTC', path:'dd'};
+const state = {level:'95', period:'recent', asset:'BTC', path:'dd'};
+const price = v => v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const day = s => new Date(s+'T00:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
 let download;
 
 function group(key) {
@@ -59,27 +61,28 @@ function tails() {
   const e = sample.equity, name = $('model').value, level = state.level;
   const m = e.models[name][level], r = m.report, target = 100 - level;
   const dates = e.dates.slice(250), loss = e.loss.slice(250), hits = new Set(m.exceptions);
-  const t = e.tail[99], d = e.drawdown;
+  const d = e.drawdown;
+  $('equity-date').textContent = `Close ${day(dates.at(-1))} · ${price(e.close)} · Return ${pct(-loss.at(-1))}`;
   stats('tail-kpi', [
-    ['Max drawdown', `-${d.depth.toFixed(1)}%`, 'Oct 2007 to Mar 2009'],
-    ['99% tail loss', `${t.ratio.toFixed(2)}&times;`, 'Actual vs. normal estimate', 'blue'],
+    [`Next session · ${level}% VaR`, pct(m.nextVar), 'Estimated loss threshold', 'blue'],
+    ['Expected shortfall', pct(m.nextES), `Mean loss in worst ${target}%`],
     ['Breach rate', pct(r.rate), `${r.hits} of ${r.days.toLocaleString('en-US')} days`],
     ['After a breach', `${r.repeat.toFixed(1)}%`, `${r.pairs} consecutive pairs`, r.independence<.05?'red':'']
   ]);
   const crisis = state.period==='crisis';
-  const a = crisis ? dates.findIndex(s=>year(s)==='2007') : 0;
+  const a = crisis ? dates.findIndex(s=>year(s)==='2007') : state.period==='recent' ? dates.length-252 : 0;
   const b = crisis ? dates.findIndex(s=>year(s)==='2010') : dates.length;
   const actual = loss.slice(a,b);
   key('loss', [['Daily loss',grey], [`${level}% VaR`,blue],['Breach',red,'dot']]);
   chart('loss',dates.slice(a,b),[
     series('Daily loss',actual,grey,{lineStyle:{width:1},z:1}),
     series('VaR',m.threshold.slice(a,b),blue,{z:3}),
-    series('Breach',actual.map((v,i)=>hits.has(i+a)?v:null),red,{type:'scatter',symbolSize:crisis?7:4,z:5})
-  ],percent,crisis?month:year);
-  $('checks').innerHTML = `<h2>Backtest results <small>Full sample</small></h2>` +
+    series('Breach',actual.map((v,i)=>hits.has(i+a)?v:null),red,{type:'scatter',symbolSize:state.period==='full'?4:7,z:5})
+  ],percent,state.period==='full'?year:month);
+  $('checks').innerHTML = `<h2>Backtest results <small>${year(dates[0])} to ${year(dates.at(-1))}</small></h2>` +
     check('Breach frequency', r.kupiec, `Losses exceeded the daily limit ${pct(r.rate)} of the time. The model targets ${target}%.`, 'Kupiec') +
     check('Independence', r.independence, `Of ${r.prev} breaches, ${r.pairs} were followed by another on the next trading day.`, 'Christoffersen') +
-    finding('Where it fails',r.independence<.05 ? `Breaches clustered. The next-day rate was ${(r.repeat/target).toFixed(1)} times the target, even though the overall count looks plausible.` :
+    finding('Risk assessment',r.independence<.05 ? `The next-day breach rate was ${(r.repeat/target).toFixed(1)} times the target. ${r.kupiec<.05?'The overall count also missed the target.':'The overall count alone missed this clustering.'}` :
       r.kupiec<.05 ? `The model missed its ${target}% frequency target. The sample gives weaker evidence of next-day clustering.` :
       'Neither test rejected this model at 5%. Both tests ignore the size of the loss beyond the limit.');
   const h = e.histogram, tail = e.tail[level];
@@ -88,7 +91,7 @@ function tails() {
     series('Observed',h.observed.map(n=>n||null),blue,{type:'bar',barWidth:'92%'}),
     series('Normal',h.normal.map(n=>n>=.1?n:null),green,{lineStyle:{width:2.4}})
   ],(v,axis)=>axis?String(v):v.toFixed(2),v=>`${Math.round(parseFloat(v))}%`,{type:'log',min:.1,max:1000});
-  $('tail-note').textContent = `${level}% value at risk: ${pct(tail.var)}. Average loss in the worst ${target}% of days: ${pct(tail.es)} vs. ${pct(tail.normal)} under a normal model.`;
+  $('tail-note').textContent = `Since ${year(e.dates[0])}, losses in the worst ${target}% of sessions averaged ${pct(tail.es)}, ${tail.ratio.toFixed(2)} times the normal estimate of ${pct(tail.normal)}.`;
   if (state.path==='dd') {
     key('dd',[['Daily drawdown',blue],['Trough',red,'dot']]);
     chart('dd',e.dates,[series('Drawdown',e.dd,blue,{lineStyle:{width:1.4},areaStyle:{opacity:.14}}),
@@ -100,8 +103,8 @@ function tails() {
     chart('dd',e.dates,[series('Index',path,blue,{lineStyle:{width:1.3}}),
       series('Peak',path.map(p=>peak=Math.max(peak,p)),green)],(v,axis)=>`$${v.toFixed(axis?0:2)}`,year);
   }
-  $('dd-note').textContent = `Peak: ${d.peak}. Trough: ${d.trough}. The price index regained its previous high on ${d.recovery}.`;
-  const years = Array.from({length:19},(_,i)=>String(2000+i));
+  $('dd-note').textContent = `Current drawdown: ${pct(e.dd.at(-1))}. The largest decline was ${pct(d.depth)} from ${day(d.peak)} to ${day(d.trough)}. ${d.recovery?'Recovery: '+day(d.recovery)+'.':'Recovery is pending.'}`;
+  const years = [...new Set(dates.map(year))].slice(1);
   const rates = Object.entries(e.models).map(([n,models],j)=>{
     const flags = new Set(models[level].exceptions);
     return series(n,years.map(y=>100*dates.filter((s,i)=>year(s)===y && flags.has(i)).length/dates.filter(s=>year(s)===y).length),[blue,green][j],{type:'bar'});
@@ -119,28 +122,30 @@ function limits() {
   const data = sample[state.asset], name = $('forecast').value, m = data.models[name];
   const budget = +$('budget').value, band = +$('band').value, outage = $('outage').value;
   const rows = replay(data,name,budget,band,outage);
+  $('crypto-date').textContent = `${state.asset} close ${day(data.dates.at(-1))} UTC · $${price(data.close)}`;
+  const nextLimit = Math.min(30, budget * 100 / m.nextES);
   const count = k => rows.filter(r=>r[k]>budget+1e-10).length;
   const avg = k => rows.reduce((v,r)=>v+r[k],0)/rows.length;
   const worst = rows.slice().sort((a,b)=>b.loss-a.loss);
   stats('crypto-kpi', [
-    ['Average exposure',money(avg('held')), 'Long position, $30m cap'],
-    ['Forecast error',m.replay.toFixed(3),'Replay QLIKE', 'blue'],
+    ['Next daily target',money(nextLimit), `${day(data.nextDate)} UTC`, 'blue'],
+    ['Expected shortfall',pct(m.nextES), '97.5% daily loss tail'],
     ['Losses over budget',`${count('loss')} days`, `Fixed $30m: ${count('fixedLoss')} days`],
     ['Largest loss',money(worst[0].loss),worst[0].date, 'red']
   ]);
   const drill = outage !== 'normal';
-  const view = drill ? rows.filter(r=>r.date >= '2026-03-01' && r.date <= '2026-03-22') : rows;
+  const view = drill ? rows.slice(-23) : rows;
   key('exposure', [['Held',blue],['Daily target',grey],['EWMA reset',green]]);
   chart('exposure',view.map(r=>r.date),[
     series('Held',view.map(r=>r.held), blue,{step:'end',z:4}),
     series('Target',view.map(r=>r.limit),grey,{lineStyle:{width:1.5,type:'dashed'}}),
     series('EWMA reset',view.map(r=>r.ewma),green,{lineStyle:{width:1,opacity:.8}})
-  ],millions,drill?v=>`Mar ${v.slice(8)}`:month,{min:0,max:30});
-  $('policy').textContent = `The daily target divides the ${money(budget)} budget by the estimated average loss in the worst 2.5% of days. The position stays put inside the band.`;
+  ],millions,drill?v=>v.slice(5):month,{min:0,max:30});
+  $('policy').textContent = `For ${day(data.nextDate)}, ${name} estimates ${pct(m.nextSigma)} volatility. Dividing the ${money(budget)} budget by ${pct(m.nextES)} expected shortfall gives a target of ${money(nextLimit)} after the $30m cap. The band controls when exposure changes.`;
   const gap = rows.filter(r=>r.feed!=='normal');
   $('limit-note').innerHTML = drill ? finding('Simulated signal outage',
-    `The desk ${outage==='suspend'?'went flat':'held its last position'} for three days. Net loss: ${money(gap.reduce((sum,r)=>sum+r.loss,0))}. The target line assumes an uninterrupted feed.`) :
-    finding('Where it fails',`Estimated tail risk exceeded the budget on ${count('risk')} days. Actual losses exceeded it on ${count('loss')} days. A position limit cannot prevent sudden jumps.`);
+    `${gap[0].date} to ${gap.at(-1).date}: the desk ${outage==='suspend'?'went flat':'held its last position'}. Net loss: ${money(gap.reduce((sum,r)=>sum+r.loss,0))}. The target line assumes an uninterrupted feed.`) :
+    finding('Last 365 days',`Estimated tail risk exceeded the budget on ${count('risk')} days. Actual losses exceeded it on ${count('loss')} days. A position limit cannot prevent sudden jumps.`);
   key('pnl', [['Daily loss',grey,'bar'],['Over budget',red,'bar'],['Budget',blue]]);
   chart('pnl',data.dates,[
     series('Loss',rows.map(r=>({value:r.loss,itemStyle:{color:r.loss>budget?red:grey}})),grey,{type:'bar',barMinWidth:1}),
@@ -150,7 +155,7 @@ function limits() {
     ['Fixed','$30.00m',count('fixedLoss')],['EWMA daily',money(avg('ewma')),count('ewmaLoss')],
     [name+' policy',money(avg('held')),count('loss')]
   ], name+' policy');
-  $('exceptions').textContent = `The ${name} model had ${m.hits} breaches of 97.5% VaR. On those days, actual losses averaged ${pct(m.realizedTail)} against ${pct(m.predictedTail)} expected shortfall. These are per-unit losses before sizing.`;
+  $('exceptions').textContent = m.hits ? `The ${name} model had ${m.hits} breaches of 97.5% VaR. On those days, actual losses averaged ${pct(m.realizedTail)} against ${pct(m.predictedTail)} expected shortfall. These are per-unit losses before sizing.` : 'No VaR breaches occurred in this period.';
   key('vol', [['Realized',grey],[name,blue],...(name==='GARCH'?[]:[['GARCH',green]])]);
   chart('vol',data.dates,[series('Realized',data.realized,grey,{lineStyle:{width:1}}),
     ...(name==='GARCH'?[]:[series('GARCH',data.models.GARCH.sigma,green,{lineStyle:{width:1.3}})]),
@@ -174,14 +179,14 @@ const notes = {
     <p>Both forecasts start after 250 days. The Kupiec test checks the overall rate. The Christoffersen independence test checks whether yesterday's breach changes the chance of a breach today. Each rejects at p &lt; 0.05. A large p-value leaves the question open.</p>
     <h3>How bad are the biggest losses?</h3>
     <p>Expected shortfall (ES) averages losses at or beyond the sample quantile. The 99% ratio compares this average to a normal distribution with the same mean and sample volatility. The histogram uses 0.25 percentage point bins.</p>
-    <p>Source: <a href="https://finance.yahoo.com/quote/%5EGSPC/history/">Yahoo Finance, S&amp;P 500 price index</a>. 5,031 closes with dividends excluded. The <a href="https://selfmadequant.com/projects/q5-drawdown-tail-risk">public Q5 study</a> supplies the benchmarks.</p>`,
+    <p>The price index excludes dividends. The analysis covers ${sample.equity.dates.length.toLocaleString('en-US')} daily returns through ${day(sample.equity.dates.at(-1))}. Next-session estimates use all completed observations available to the selected model.</p>`,
   limits:`<h3>How much can the desk hold?</h3>
     <p>Each UTC day, estimated 97.5% expected shortfall (ES) sets a target for a hypothetical long position. ES estimates the average loss beyond value at risk (VaR). Exposure stays fixed until the target changes by at least the band relative to the last position. The outage drill affects the selected policy only. It assumes the signal recovers with complete history.</p>
     <h3>How good were the forecasts?</h3>
     <p>Realized variance sums squared five-minute log returns. RV30 averages 30 days. EWMA weights recent squared daily returns more heavily. GARCH estimates volatility persistence. HAR combines 1, 7 and 30-day variance measures. HARQ also models measurement noise via realized quarticity.</p>
-    <p>Models refit every 30 days using prior observations. QLIKE measures variance forecast error: realized divided by forecast, minus the log of that ratio, minus one. Development starts January 2023 and ends August 2025. ETH uses the same rules as BTC.</p>
+    <p>Regression and GARCH models refit every 30 days using prior observations. QLIKE measures variance forecast error: realized divided by forecast, minus the log of that ratio, minus one. The earlier period starts in January 2023. The latest 365 complete UTC days form the replay. ETH uses the same rules as BTC.</p>
     <p>Filtered historical simulation rescales the worst 10 of the previous 365 standardized daily losses by forecast volatility. EWMA uses a normal tail. The replay assumes frictionless daily resizing, no fees, and one USDT per dollar.</p>
-    <p>Source: <a href="https://data.binance.vision/">Binance spot archives</a>, January 2022 through August 2026. Missing bars use the last trade: 80 BTC minutes and 16 ETH five-minute bars. This is an independent implementation of the <a href="https://selfmadequant.com/projects/vr-volatility-risk-limits">public VR brief</a>.</p>`
+    <p>Five-minute price history starts in January 2022. Missing intervals use the last traded price: ${sample.BTC.missing} BTC bars and ${sample.ETH.missing} ETH bars. The outage drill starts 14 days from the end of the replay.</p>`
 };
 function render() {
   const id = location.hash==='#limits' ? 'limits' : 'tails';
@@ -210,4 +215,9 @@ window.onhashchange = () => {render(); window.scrollTo(0,0);};
 let timer;
 window.onresize = () => {clearTimeout(timer);timer=setTimeout(render,100);};
 lucide.createIcons();
+$('updated').textContent = `Updated ${sample.updated}`;
+if (Date.now() - Date.parse(sample.updated.replace(' ', 'T').replace(' UTC', 'Z')) > 36 * 3600000) {
+  $('updated').classList.add('red');
+  $('updated').textContent = `Refresh overdue · Last update ${sample.updated}`;
+}
 render();

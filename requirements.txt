@@ -3,3 +3,4 @@ numpy>=2.2,<3
 pandas>=2.2,<3
 scipy>=1.15,<2
 arch>=7.2,<9
+pandas-market-calendars>=5,<6

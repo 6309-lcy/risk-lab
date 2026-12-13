@@ -3,19 +3,32 @@ import numpy as np
 import pandas as pd
 
 from studies import backtest, equity, forecasts, filtered_tail, score
+from market import last_session, normalized
 
 
 class ResearchTests(unittest.TestCase):
-    def test_public_sp500_targets(self):
+    def test_updated_equity(self):
         study = equity()
-        self.assertEqual(len(study['dates']), 5030)
-        self.assertAlmostEqual(study['tail']['99']['ratio'], 1.47, places=2)
-        self.assertAlmostEqual(study['drawdown']['depth'], 56.8, places=1)
-        report = study['models']['Historical']['95']['report']
-        self.assertEqual((report['hits'], report['pairs']), (259, 33))
-        self.assertAlmostEqual(report['repeat'], 12.7, places=1)
-        self.assertGreater(report['kupiec'], .05)
-        self.assertLess(report['independence'], .05)
+        self.assertEqual(len(study['dates']), len(study['dd']))
+        self.assertAlmostEqual(study['drawdown']['depth'], -min(study['dd']))
+        self.assertAlmostEqual(study['models']['Historical']['95']['nextVar'], sorted(study['loss'][-250:])[237])
+
+    def test_early_close_and_holiday(self):
+        self.assertEqual(last_session(pd.Timestamp('2026-11-27 18:15Z')), pd.Timestamp('2026-11-25'))
+        self.assertEqual(last_session(pd.Timestamp('2026-11-28 01:00Z')), pd.Timestamp('2026-11-27'))
+
+    def test_reject_partial_day(self):
+        bars = pd.DataFrame({0: [1767225600000], 1: [100], 4: [105]})
+        with self.assertRaises(ValueError):
+            normalized(bars, pd.Period('2026-01-01', 'D'))
+
+    def test_next_session_becomes_first_held_out_forecast(self):
+        x = pd.Series(np.random.default_rng(3).normal(size=300))
+        for model in ['Historical', 'EWMA']:
+            estimates = backtest(x.iloc[:-1], model, 99)
+            realized = backtest(x, model, 99)
+            self.assertAlmostEqual(estimates['nextVar'], realized['threshold'][-1])
+            self.assertAlmostEqual(estimates['nextES'], realized['es'][-1])
 
     def test_observation_does_not_enter_own_forecast(self):
         x = pd.Series(np.random.default_rng(42).normal(size=300))

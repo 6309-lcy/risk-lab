@@ -35,7 +35,9 @@ select,.group{display:flex;margin-top:5px;width:100%}
 select{padding-right:28px}
 .group button{border-radius:0;min-width:61px}
 .group button:first-child{border-radius:5px 0 0 5px}
-.group button:last-child{border-radius:0 5px 5px 0;margin-left:-1px}
+.group button+button{margin-left:-1px}
+.group button:last-child{border-radius:0 5px 5px 0}
+#updated.red{font-weight:600}
 .group button[aria-pressed=true]{background:var(--soft);color:var(--blue);border-color:var(--blue);z-index:1}
 .small{margin:0;width:auto}.small button{font-size:13px;height:32px;padding:0 12px}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);padding:20px 0;background:#f4f7fc;border-block:1px solid #d5dfed}
