@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Risk Lab | Market risk studies</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="vendor/echarts.common.min.js"></script>
+  <script defer src="vendor/lucide.min.js"></script>
+  <script defer src="sample.js"></script>
+  <script defer src="replay.js"></script>
+  <script defer src="dashboard.js"></script>
+</head>
+<body>
+<header><div class="wrap top">
+  <a class="brand" href="#tails"><i aria-hidden="true"><b></b><b></b><b></b></i>Risk Lab</a>
+  <nav aria-label="Research studies">
+    <a href="#tails"><i data-lucide="chart-no-axes-combined"></i>Tail risk</a>
+    <a href="#limits"><i data-lucide="sliders-horizontal"></i>Risk limits</a>
+  </nav>
+  <div class="tools">
+    <button id="method" title="Methodology" aria-label="Methodology"><i data-lucide="book-open"></i><span>Methodology</span></button>
+    <button id="export" title="Export daily data as CSV" aria-label="Export CSV"><i data-lucide="download"></i><span>Export CSV</span></button>
+  </div>
+</div></header>
+<main class="wrap">
+  <section id="tails">
+    <div class="intro">
+      <div><h1>S&amp;P 500 tail risk</h1><p class="date"><i data-lucide="calendar-days"></i>Jan 1999 &ndash; Dec 2018 <em></em> 5,030 daily returns</p></div>
+      <div class="filters">
+        <label>VaR model<select id="model"><option value="Historical">Historical</option><option value="EWMA">EWMA normal</option></select></label>
+        <div><span class="label">Confidence</span><div class="group" id="level"><button value="95">95%</button><button value="99">99%</button></div></div>
+      </div>
+    </div>
+    <div id="tail-kpi" class="stats" aria-live="polite"></div>
+    <div class="split primary">
+      <div class="cell">
+        <div class="row"><h2>Daily losses vs. VaR</h2><div class="group small" id="period"><button value="crisis">2007&ndash;09</button><button value="full">Full history</button></div></div>
+        <div class="legend" id="loss-key"></div>
+        <div class="plot large" id="loss"></div>
+      </div>
+      <div class="cell" id="checks"></div>
+    </div>
+    <div class="split">
+      <div class="cell"><h2>Loss distribution</h2><div class="legend" id="hist-key"></div><div class="plot" id="hist"></div><p id="tail-note"></p></div>
+      <div class="cell"><div class="row"><h2>Peak to recovery</h2><div class="group small" id="path"><button value="dd">Drawdown</button><button value="wealth">Growth</button></div></div><div class="legend" id="dd-key"></div><div class="plot" id="dd"></div><p id="dd-note"></p></div>
+    </div>
+    <div class="split">
+      <div class="cell"><h2>Annual breach rates</h2><div class="legend" id="annual-key"></div><div class="plot" id="annual"></div></div>
+      <div class="cell"><h2>Largest VaR breaches</h2><div id="breaches"></div></div>
+    </div>
+  </section>
+  <section id="limits" hidden>
+    <div class="intro"><div><h1>Exposure limits</h1><p class="date"><i data-lucide="calendar-days"></i>Sep 2025 &ndash; Aug 2026 <em></em> 365 daily decisions</p></div>
+      <div class="filters">
+        <div><span class="label">Asset</span><div id="asset" class="group"><button value="BTC">BTC</button><button value="ETH">ETH</button></div></div>
+        <label>Forecast<select id="forecast"><option>HARQ</option><option>HAR</option><option>GARCH</option><option>RV30</option><option>EWMA</option></select></label>
+        <label>Loss budget<select id="budget"><option value="0.5">$500k</option><option value="1" selected>$1m</option><option value="2">$2m</option></select></label>
+      </div>
+    </div>
+    <div class="stats" id="crypto-kpi" aria-live="polite"></div>
+    <div class="split primary">
+      <div class="cell"><h2>Long exposure</h2><div class="legend" id="exposure-key"></div><div class="plot large" id="exposure"></div></div>
+      <div class="cell"><h2>Limit policy</h2>
+        <p id="policy"></p>
+        <label class="config">Rebalance band<select id="band"><option value="0">Daily reset</option><option value="0.05">5% band</option><option value="0.1" selected>10% band</option><option value="0.2">20% band</option></select></label>
+        <label class="config">10&ndash;12 March outage drill<select id="outage"><option value="normal">No outage</option><option value="freeze">Hold last exposure</option><option value="suspend">Suspend exposure</option></select></label>
+        <div id="limit-note"></div>
+      </div>
+    </div>
+    <div class="split"><div class="cell"><h2>Daily losses</h2><div id="pnl-key" class="legend"></div><div class="plot" id="pnl"></div></div>
+      <div class="cell"><h2>Losses over budget</h2><div id="comparison"></div><p id="exceptions"></p></div>
+    </div>
+    <div class="split"><div class="cell"><h2>Next-day volatility</h2><div id="vol-key" class="legend"></div><div class="plot" id="vol"></div></div>
+      <div class="cell"><h2>Forecast error <small>QLIKE &middot; lower is better</small></h2><div id="scores"></div><p id="forecast-note"></p></div>
+    </div>
+    <div class="cell"><h2>Largest daily losses</h2><div id="review"></div></div>
+  </section>
+  <noscript>JavaScript is required for the research charts.</noscript>
+  <footer>Independent replication of <a href="https://www.threads.com/@selfmadequant/post/Dg2WoXZGzj6">@selfmadequant&rsquo;s risk quant studies</a><span>Historical analysis &middot; USD</span></footer>
+</main>
+<dialog aria-labelledby="method-title"><div class="row"><h2 id="method-title">Methodology</h2><form method="dialog"><button aria-label="Close" title="Close"><i data-lucide="x"></i></button></form></div><div id="notes"></div></dialog>
+</body></html>
