@@ -34,6 +34,24 @@ def last_session(now):
     return schedule.index[schedule.market_close <= now - pd.Timedelta(minutes=30)][-1]
 
 
+def completed_session_close(cutoff):
+    """Use the last intraday print at the official close when the daily close is missing."""
+    schedule = mcal.get_calendar('NYSE').schedule(cutoff, cutoff)
+    if schedule.empty:
+        return None
+    close_at = schedule.market_close.iloc[0]
+    start = schedule.market_open.iloc[0]
+    url = (f'{INDEX}?period1={int(start.timestamp())}&period2={int(close_at.timestamp()) + 60}'
+           f'&interval=1m')
+    data = get(url).json()['chart']['result'][0]
+    stamps = pd.to_datetime(data['timestamp'], unit='s', utc=True)
+    closes = pd.Series(data['indicators']['quote'][0]['close'], index=stamps)
+    closes = closes[(closes.index <= close_at) & np.isfinite(closes) & (closes > 0)]
+    if closes.empty or closes.index[-1] < close_at - pd.Timedelta(minutes=5):
+        return None
+    return float(closes.iloc[-1])
+
+
 def index_prices(now=None):
     path = CACHE / 'equity.csv'
     if now is None:
@@ -44,6 +62,16 @@ def index_prices(now=None):
     dates = pd.to_datetime(data['timestamp'], unit='s', utc=True).tz_convert('America/New_York')
     prices = pd.Series(data['indicators']['quote'][0]['close'], index=dates.tz_localize(None).normalize())
     prices = prices[prices.index <= cutoff]
+    # Yahoo sometimes publishes the session row with a null daily close.
+    if not prices.empty and prices.index[-1] == cutoff and not np.isfinite(prices.iloc[-1]):
+        filled = completed_session_close(cutoff)
+        if filled is not None:
+            prices.iloc[-1] = filled
+    elif prices.empty or prices.index[-1] < cutoff:
+        filled = completed_session_close(cutoff)
+        if filled is not None:
+            prices.loc[cutoff] = filled
+            prices = prices.sort_index()
     if (prices.empty or prices.index[-1] != cutoff or prices.index[0] != pd.Timestamp('1999-01-04')
             or not prices.index.is_unique or not prices.index.is_monotonic_increasing
             or not (prices > 0).all() or not np.isfinite(prices).all()
