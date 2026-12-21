@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 15
     environment:
       name: github-pages
-      url: ${{ steps.publish.outputs.page_url }}
+      url: ${{ steps.publish.outputs.page_url || steps.publish_retry1.outputs.page_url || steps.publish_retry2.outputs.page_url || steps.publish_retry3.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -46,5 +46,40 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      # deploy-pages can intermittently fail with "No artifacts named github-pages
+      # were found" right after the upload. Retry only the deploy, reusing the
+      # artifact already uploaded, so a rerun never uploads a second copy.
       - id: publish
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before deploy retry 1
+        if: ${{ !cancelled() && steps.publish.outcome == 'failure' }}
+        run: sleep 10
+      - id: publish_retry1
+        if: ${{ !cancelled() && steps.publish.outcome == 'failure' }}
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before deploy retry 2
+        if: ${{ !cancelled() && steps.publish_retry1.outcome == 'failure' }}
+        run: sleep 20
+      - id: publish_retry2
+        if: ${{ !cancelled() && steps.publish_retry1.outcome == 'failure' }}
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before deploy retry 3
+        if: ${{ !cancelled() && steps.publish_retry2.outcome == 'failure' }}
+        run: sleep 60
+      - id: publish_retry3
+        if: ${{ !cancelled() && steps.publish_retry2.outcome == 'failure' }}
+        uses: actions/deploy-pages@v4
+      # continue-on-error hides failed attempts, so fail the job unless one deploy succeeded.
+      - name: Confirm Pages deploy succeeded
+        if: ${{ !cancelled() }}
+        env:
+          OUTCOMES: ${{ steps.publish.outcome }} ${{ steps.publish_retry1.outcome }} ${{ steps.publish_retry2.outcome }} ${{ steps.publish_retry3.outcome }}
+        run: |
+          echo "Deploy outcomes: $OUTCOMES"
+          case " $OUTCOMES " in
+            *" success "*) echo "Pages deploy succeeded" ;;
+            *) echo "::error::No deploy-pages attempt succeeded"; exit 1 ;;
+          esac
